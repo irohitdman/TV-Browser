@@ -103,6 +103,8 @@ public class MainActivity extends Activity {
     private boolean backLongFired;
     private boolean swallowBackUp;
     private long homeArmedUntil;
+    private String navScript;
+    private boolean navBusy;
     private long touchDownTime;
 
     private final Runnable backLong = () -> { backLongFired = true; swallowBackUp = true; showMenu(); };
@@ -116,6 +118,7 @@ public class MainActivity extends Activity {
         store = new Store(this);
         adBlocker = new AdBlocker();
         ytScript = readAsset("yt_adblock.js");
+        navScript = readAsset("spatnav.js");
         fitScript = readAsset("tv_fit.js");
 
         root = new FrameLayout(this);
@@ -706,7 +709,7 @@ public class MainActivity extends Activity {
         if (key == null || key.equals(lastSiteKey)) return;
         lastSiteKey = key;
         Boolean saved = store.pointerFor(key);
-        boolean def = !(key.equals("youtube.com/tv") || key.endsWith("stremio.com"));
+        boolean def = false;  // select mode; Pointer is the backup switch in the menu
         setPointer(saved != null ? saved : def);
         applyChrome();
     }
@@ -850,6 +853,7 @@ public class MainActivity extends Activity {
         }
 
         if (pointer && handlePointerKey(e, code, down, up)) return true;
+        if (!pointer && !isYouTubeTv(web.getUrl()) && handleSelectKey(e, code, down, up)) return true;
 
         if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             if (down && e.getRepeatCount() == 0) {
@@ -881,6 +885,49 @@ public class MainActivity extends Activity {
             return;
         }
         if (web.canGoBack()) web.goBack(); else showHome(-1);
+    }
+
+    /** Select mode: arrows jump between clickable things, OK clicks the selected one. */
+    private boolean handleSelectKey(KeyEvent e, int code, boolean down, boolean up) {
+        String dir;
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_LEFT: dir = "left"; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: dir = "right"; break;
+            case KeyEvent.KEYCODE_DPAD_UP: dir = "up"; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: dir = "down"; break;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (up) web.evaluateJavascript(navScript + ";__fnav.act()", r -> {
+                    String v = r == null ? "" : r.replace("\"", "");
+                    String[] p = v.split(",");
+                    if (p.length != 3) { web.evaluateJavascript(navScript + ";__fnav.move('down')", null); return; }
+                    try {
+                        float f = web.getWidth() / Float.parseFloat(p[2]);
+                        tapAt(Float.parseFloat(p[0]) * f, Float.parseFloat(p[1]) * f);
+                    } catch (NumberFormatException ignored) { }
+                });
+                return true;
+            default:
+                return false;
+        }
+        if (!down) return true;
+        if (navBusy && e.getRepeatCount() > 0) return true;   // don't queue up while held
+        navBusy = true;
+        web.evaluateJavascript(navScript + ";__fnav.move('" + dir + "')", r -> navBusy = false);
+        return true;
+    }
+
+    private void tapAt(float x, float y) {
+        long t = SystemClock.uptimeMillis();
+        MotionEvent d = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0);
+        d.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        web.dispatchTouchEvent(d);
+        d.recycle();
+        MotionEvent u = MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, x, y, 0);
+        u.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        web.dispatchTouchEvent(u);
+        u.recycle();
     }
 
     private boolean handlePointerKey(KeyEvent e, int code, boolean down, boolean up) {
@@ -933,13 +980,17 @@ public class MainActivity extends Activity {
         if (scale <= 0) scale = getResources().getDisplayMetrics().density;
         float px = cursor.getX0();
         float py = cursor.getY0() - ((FrameLayout.LayoutParams) web.getLayoutParams()).topMargin;
+        // At the top edge the pointer usually sits on a fixed header that doesn't
+        // scroll, so aim a little lower, into the content.
+        if (sy < 0) py = Math.max(py, web.getHeight() * 0.3f);
+        final float wy = py;
         final int cx = Math.round(px / scale), cy = Math.round(py / scale);
         final String at = cx + "," + cy;
         // Gentle at first, faster while the button is held.
         final float amount = Math.min(0.7f + repeat * 0.12f, 2.2f);
         final int jsPx = Math.round(Math.min(70 + repeat * 18, 260));
         web.evaluateJavascript(SCROLL_PROBE + "(" + at + ")", before -> {
-            sendWheel(px, py, sx * amount, sy * amount);
+            sendWheel(px, wy, sx * amount, sy * amount);
             h.postDelayed(() -> web.evaluateJavascript(SCROLL_PROBE + "(" + at + ")", after -> {
                 // The wheel moved nothing we can see and we're not over a frame
                 // (frames scroll only by wheel): scroll with script instead.

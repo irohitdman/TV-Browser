@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing: a fixed key from CI secrets keeps updates installable over each other.
+// Without it (e.g. a local build) the debug key is used.
+def ks = System.getenv('FEATHER_KEYSTORE')
+
+android {
+    namespace 'com.feather.tv'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.feather.tv'
+        minSdk 23
+        targetSdk 35
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName "1.0.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+    }
+
+    signingConfigs {
+        feather {
+            if (ks != null && file(ks).exists()) {
+                storeFile file(ks)
+                storePassword System.getenv('FEATHER_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('FEATHER_KEY_ALIAS') ?: 'feather'
+                keyPassword System.getenv('FEATHER_KEY_PASSWORD') ?: System.getenv('FEATHER_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig (ks != null && file(ks).exists()) ? signingConfigs.feather : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    packagingOptions {
+        resources { excludes += ['META-INF/**', 'kotlin/**', '**.kotlin_builtins'] }
+    }
+}
+
+dependencies {
+    // The only library: lets the YouTube ad filter run before any page script.
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

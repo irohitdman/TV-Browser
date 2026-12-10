@@ -1,0 +1,1 @@
+-keepclassmembers class com.feather.tv.** { @android.webkit.JavascriptInterface <methods>; }

@@ -331,7 +331,7 @@ public class MainActivity extends Activity {
         chip(row, "", R.drawable.ic_reload, v -> { hideMenu(); web.reload(); });
         menuAddress = chip(row, "", 0, v -> { hideMenu(); showNewTab(web.getUrl()); });
         menuAddress.setTypeface(Typeface.MONOSPACE);
-        menuAddress.setTextColor(MUTED);
+        menuAddress.setTextColor(0xFFD9D4CC);
         menuAddress.setSingleLine(true);
         menuAddress.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         menuAddress.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
@@ -368,7 +368,7 @@ public class MainActivity extends Activity {
     private TextView chip(LinearLayout row, String label, int icon, View.OnClickListener l) {
         TextView t = new TextView(this);
         t.setText(label);
-        t.setTextColor(INK);
+        t.setTextColor(0xFFFFFFFF);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         t.setGravity(Gravity.CENTER);
@@ -379,13 +379,18 @@ public class MainActivity extends Activity {
                 d.setBounds(0, 0, dp(13), dp(13));
                 t.setCompoundDrawables(d, null, null, null);
                 t.setCompoundDrawablePadding(label.isEmpty() ? 0 : dp(7));
+                if (Build.VERSION.SDK_INT >= 23) t.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
             }
         }
         t.setFocusable(true);
         t.setClickable(true);
-        t.setBackground(focusPill(0xFFFFFFFF, dp(18)));
+        // Selected: solid orange, bigger. Others: quiet glass. Easy to spot from the sofa.
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, roundRect(ACCENT, dp(18), dp(2), 0xFFFFFFFF));
+        bg.addState(new int[]{}, roundRect(0x2EFFFFFF, dp(18), 0, 0));
+        t.setBackground(bg);
         t.setOnClickListener(l);
-        scaleOnFocus(t, 1.06f);
+        scaleOnFocus(t, 1.12f);
         // Keep focus inside the menu row.
         t.setOnKeyListener((v, code, e) -> code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));

@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
-            @Override public void onProgressChanged(WebView v, int p) { setProgress(p); }
+            @Override public void onProgressChanged(WebView v, int p) { showLoad(p); }
             @Override public void onShowCustomView(View view, CustomViewCallback cb) { enterVideoFullscreen(view, cb); }
             @Override public void onHideCustomView() { exitVideoFullscreen(); }
             @Override public void onCloseWindow(WebView w) { showHome(-1); }
@@ -708,7 +708,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void setProgress(int p) {
+    private void showLoad(int p) {
         if (web.getVisibility() != View.VISIBLE || p >= 100) {
             progress.animate().alpha(0f).setDuration(250).withEndAction(() -> progress.setVisibility(View.GONE)).start();
             return;

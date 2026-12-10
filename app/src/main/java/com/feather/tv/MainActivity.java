@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Store store;
     private AdBlocker adBlocker;
-    private String ytScript;
+    private String ytScript, fitScript;
     private ScriptHandler ytScriptHandle;
 
     private FrameLayout root;
@@ -113,6 +113,7 @@ public class MainActivity extends Activity {
         store = new Store(this);
         adBlocker = new AdBlocker();
         ytScript = readAsset("yt_adblock.js");
+        fitScript = readAsset("tv_fit.js");
 
         root = new FrameLayout(this);
         root.setBackgroundColor(PAPER);
@@ -194,6 +195,9 @@ public class MainActivity extends Activity {
 
         if (!ytScript.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             ytScriptHandle = WebViewCompat.addDocumentStartJavaScript(web, ytScript, new HashSet<>(Arrays.asList(YT_ORIGINS)));
+            if (!fitScript.isEmpty()) {
+                WebViewCompat.addDocumentStartJavaScript(web, fitScript, new HashSet<>(Arrays.asList(YT_ORIGINS)));
+            }
         }
 
         web.setWebViewClient(new WebViewClient() {
@@ -222,7 +226,10 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView v, String url, Bitmap favicon) {
                 adBlocker.resetCount();
                 applySiteMode(url);
-                if (ytScriptHandle == null && isYouTube(url)) v.evaluateJavascript(ytScript, null);
+                if (ytScriptHandle == null && isYouTube(url)) {
+                    v.evaluateJavascript(ytScript, null);
+                    v.evaluateJavascript(fitScript, null);
+                }
             }
 
             @Override

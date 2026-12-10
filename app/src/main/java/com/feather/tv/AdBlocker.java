@@ -46,7 +46,7 @@ final class AdBlocker {
             "nr-data.net", "branch.io", "adjust.com", "appsflyer.com", "kochava.com",
             "chartbeat.com", "chartbeat.net", "crwdcntrl.net", "bluekai.com",
             "demdex.net", "omtrdc.net", "everesttech.net", "krxd.net", "agkn.com",
-            "addthis.com", "connect.facebook.net", "ads.twitter.com", "analytics.twitter.com",
+            "addthis.com", "ads.twitter.com", "analytics.twitter.com",
             "ads.linkedin.com", "bat.bing.com", "clarity.ms", "ads.tiktok.com",
             "analytics.tiktok.com", "stats.wp.com", "sentry.io", "browser.sentry-cdn.com",
             "ib.adnxs.com", "track.adform.net", "cdn.taboola.com", "widgets.outbrain.com",

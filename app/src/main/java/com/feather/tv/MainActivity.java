@@ -45,6 +45,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -87,7 +88,7 @@ public class MainActivity extends Activity {
     private View progress;
     private TextView hint, peek, strip;
     private LinearLayout menu;
-    private TextView menuAddress, menuFull, menuAdd, menuPointer, menuStatus;
+    private TextView menuAddress, menuZoom, menuFull, menuAdd, menuPointer, menuStatus;
     private View menuFirst;
     private FrameLayout newTab;
     private EditText address;
@@ -190,6 +191,10 @@ public class MainActivity extends Activity {
         desktopUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"
                 + (m.find() ? m.group(1) : "120.0.0.0") + " Safari/537.36";
         s.setUserAgentString(mobileUa);
+        // Don't announce "this is an app's WebView" on every request: sign-in and
+        // anti-bot checks treat that header as a reason for extra challenges.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, java.util.Collections.emptySet());
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -223,6 +228,12 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
+
+            @Override
+            public void onPageCommitVisible(WebView v, String url) { applyZoom(); }
+
+            @Override
+            public void onPageFinished(WebView v, String url) { applyZoom(); }
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap favicon) {
@@ -333,6 +344,9 @@ public class MainActivity extends Activity {
             applyChrome();
             updateMenu();
         });
+        chip(row, "\u2212", 0, v -> changeZoom(-10));
+        menuZoom = chip(row, "100%", 0, v -> changeZoom(0));
+        chip(row, "+", 0, v -> changeZoom(10));
         menuAdd = chip(row, "Add to ring", R.drawable.ic_plus, v -> addCurrentToRing());
         menuPointer = chip(row, "Pointer", 0, v -> {
             setPointer(!pointer);
@@ -386,6 +400,7 @@ public class MainActivity extends Activity {
         boolean full = store.fullscreenFor(hostOf(url));
         menuFull.setText(full ? "Full screen  ●" : "Full screen");
         menuAdd.setText(url != null && store.hasSite(url) ? "In your ring" : "Add to ring");
+        menuZoom.setText(url == null ? "100%" : store.zoomFor(hostOf(url)) + "%");
         menuPointer.setText(pointer ? "Pointer  ●" : "Pointer");
         int n = adBlocker.getBlockedCount();
         menuStatus.setText((n == 1 ? "1 ad or tracker" : n + " ads and trackers") + " blocked on this page  ·  BACK closes the menu");
@@ -912,17 +927,46 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void scrollPage(float sx, float sy, int repeat) {
-        float scale = web.getScale();
-        if (scale <= 0) scale = getResources().getDisplayMetrics().density;
-        int amount = Math.min(90 + repeat * 25, 400);
-        int cx = Math.round(cursor.getX0() / scale), cy = Math.round(cursor.getY0() / scale);
-        web.evaluateJavascript("(function(x,y,dx,dy){var el=document.elementFromPoint(x,y);"
-                + "while(el&&el!==document.body&&el!==document.documentElement){var s=getComputedStyle(el);"
-                + "if((dy&&el.scrollHeight>el.clientHeight+2&&/(auto|scroll)/.test(s.overflowY))||"
-                + "(dx&&el.scrollWidth>el.clientWidth+2&&/(auto|scroll)/.test(s.overflowX))){"
-                + "var t=el.scrollTop,l=el.scrollLeft;el.scrollBy(dx,dy);if(el.scrollTop!==t||el.scrollLeft!==l)return;}"
-                + "el=el.parentElement;}window.scrollBy(dx,dy);})(" + cx + "," + cy + ","
-                + Math.round(sx * amount) + "," + Math.round(sy * amount) + ")", null);
+        // A real mouse-wheel event at the pointer: Chromium scrolls whatever is
+        // under it, including inner scroll boxes and cross-site frames such as
+        // login and captcha pages, which page JavaScript cannot reach.
+        long now = SystemClock.uptimeMillis();
+        float amount = Math.min(1f + repeat * 0.35f, 5f);
+        MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
+        pp.id = 0;
+        pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
+        pc.x = cursor.getX0();
+        pc.y = cursor.getY0() - ((FrameLayout.LayoutParams) web.getLayoutParams()).topMargin;
+        pc.setAxisValue(MotionEvent.AXIS_VSCROLL, -sy * amount);
+        pc.setAxisValue(MotionEvent.AXIS_HSCROLL, sx * amount);
+        MotionEvent ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{pp}, new MotionEvent.PointerCoords[]{pc},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        web.dispatchGenericMotionEvent(ev);
+        ev.recycle();
+    }
+
+    // Page zoom, remembered per site. CSS zoom reflows the page, so a page that
+    // runs off the screen can be shrunk until its buttons are in view.
+    private void applyZoom() {
+        String url = web.getUrl();
+        if (url == null || isYouTubeTv(url)) return;
+        int pct = store.zoomFor(hostOf(url));
+        web.evaluateJavascript("document.documentElement.style.zoom='" + (pct == 100 ? "" : (pct / 100f)) + "'", null);
+    }
+
+    private void changeZoom(int delta) {
+        String host = hostOf(web.getUrl());
+        if (host == null) return;
+        int pct = delta == 0 ? 100 : Math.max(50, Math.min(200, store.zoomFor(host) + delta));
+        store.setZoomFor(host, pct);
+        applyZoom();
+        updateMenu();
+    }
+
+    private static boolean isYouTubeTv(String url) {
+        return isYouTube(url) && url.matches("^https?://[^/]+/tv.*");
     }
 
     // ------------------------------------------------------------- lifecycle

@@ -95,6 +95,8 @@ final class Store {
 
     /** Full screen is on unless switched off for that site. */
     boolean fullscreenFor(String host) { return host == null || p.getBoolean("fs_" + host, true); }
+    int zoomFor(String host) { return host == null ? 100 : p.getInt("zoom_" + host, 100); }
+    void setZoomFor(String host, int pct) { if (host != null) p.edit().putInt("zoom_" + host, pct).apply(); }
     void setFullscreenFor(String host, boolean on) { if (host != null) p.edit().putBoolean("fs_" + host, on).apply(); }
 
     boolean hintShown() { return p.getBoolean("hint", false); }

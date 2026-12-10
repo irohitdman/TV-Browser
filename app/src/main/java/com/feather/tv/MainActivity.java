@@ -893,10 +893,6 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                if (peek.getVisibility() == View.VISIBLE) {
-                    if (up) showMenu();
-                    return true;
-                }
                 if (down && e.getRepeatCount() == 0) { cursor.setPressed0(true); touch(MotionEvent.ACTION_DOWN); }
                 else if (up) { cursor.setPressed0(false); touch(MotionEvent.ACTION_UP); }
                 return true;
@@ -906,16 +902,6 @@ public class MainActivity extends Activity {
         if (!down) return true;
         float step = dp(Math.min(8 + e.getRepeatCount() * 3, 44));
         float[] over = cursor.moveBy(dx * step, dy * step);
-        // Pushing against the top edge shows the Menu tab; moving away hides it.
-        if (over[1] < 0 && cursor.getY0() <= 0.5f) {
-            if (peek.getVisibility() != View.VISIBLE) {
-                peek.setVisibility(View.VISIBLE);
-                peek.setTranslationY(-dp(32));
-                peek.animate().translationY(0).setDuration(160).start();
-            }
-            return true;
-        }
-        if (peek.getVisibility() == View.VISIBLE && cursor.getY0() > dp(60)) peek.setVisibility(View.GONE);
         if (over[0] != 0 || over[1] != 0) scrollPage(Math.signum(over[0]), Math.signum(over[1]), e.getRepeatCount());
         return true;
     }
@@ -931,20 +917,49 @@ public class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
+    // Scroll state of the element chain under the pointer, plus the window.
+    private static final String SCROLL_PROBE = "(function(x,y){var el=document.elementFromPoint(x,y),t=window.scrollY+window.scrollX*7;"
+            + "while(el){t+=el.scrollTop+el.scrollLeft*7;el=el.parentElement;}"
+            + "var f=document.elementFromPoint(x,y);return (f&&f.tagName==='IFRAME'?'F':'')+t;})";
+    private static final String SCROLL_JS = "(function(x,y,dx,dy){var el=document.elementFromPoint(x,y);"
+            + "while(el&&el!==document.body&&el!==document.documentElement){var s=getComputedStyle(el);"
+            + "if((dy&&el.scrollHeight>el.clientHeight+2&&/(auto|scroll|overlay)/.test(s.overflowY))||"
+            + "(dx&&el.scrollWidth>el.clientWidth+2&&/(auto|scroll|overlay)/.test(s.overflowX))){"
+            + "var t=el.scrollTop,l=el.scrollLeft;el.scrollBy({left:dx,top:dy,behavior:'smooth'});return;}"
+            + "el=el.parentElement;}window.scrollBy({left:dx,top:dy,behavior:'smooth'});})";
+
     private void scrollPage(float sx, float sy, int repeat) {
-        // A real mouse-wheel event at the pointer: Chromium scrolls whatever is
-        // under it, including inner scroll boxes and cross-site frames such as
-        // login and captcha pages, which page JavaScript cannot reach.
+        float scale = web.getScale();
+        if (scale <= 0) scale = getResources().getDisplayMetrics().density;
+        float px = cursor.getX0();
+        float py = cursor.getY0() - ((FrameLayout.LayoutParams) web.getLayoutParams()).topMargin;
+        final int cx = Math.round(px / scale), cy = Math.round(py / scale);
+        final String at = cx + "," + cy;
+        // Gentle at first, faster while the button is held.
+        final float amount = Math.min(0.7f + repeat * 0.12f, 2.2f);
+        final int jsPx = Math.round(Math.min(70 + repeat * 18, 260));
+        web.evaluateJavascript(SCROLL_PROBE + "(" + at + ")", before -> {
+            sendWheel(px, py, sx * amount, sy * amount);
+            h.postDelayed(() -> web.evaluateJavascript(SCROLL_PROBE + "(" + at + ")", after -> {
+                // The wheel moved nothing we can see and we're not over a frame
+                // (frames scroll only by wheel): scroll with script instead.
+                if (after != null && after.equals(before) && !after.contains("F"))
+                    web.evaluateJavascript(SCROLL_JS + "(" + at + "," + Math.round(sx * jsPx) + "," + Math.round(sy * jsPx) + ")", null);
+            }), 90);
+        });
+    }
+
+    /** A real mouse-wheel event: Chromium scrolls whatever is under it, frames included. */
+    private void sendWheel(float x, float y, float sx, float sy) {
         long now = SystemClock.uptimeMillis();
-        float amount = Math.min(1f + repeat * 0.35f, 5f);
         MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
         pp.id = 0;
         pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
         MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
-        pc.x = cursor.getX0();
-        pc.y = cursor.getY0() - ((FrameLayout.LayoutParams) web.getLayoutParams()).topMargin;
-        pc.setAxisValue(MotionEvent.AXIS_VSCROLL, -sy * amount);
-        pc.setAxisValue(MotionEvent.AXIS_HSCROLL, sx * amount);
+        pc.x = x;
+        pc.y = y;
+        pc.setAxisValue(MotionEvent.AXIS_VSCROLL, -sy);
+        pc.setAxisValue(MotionEvent.AXIS_HSCROLL, sx);
         MotionEvent ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
                 new MotionEvent.PointerProperties[]{pp}, new MotionEvent.PointerCoords[]{pc},
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);

@@ -100,9 +100,11 @@ public class MainActivity extends Activity {
     private boolean pointer = true;
     private String lastSiteKey;
     private boolean backLongFired;
+    private boolean swallowBackUp;
+    private long homeArmedUntil;
     private long touchDownTime;
 
-    private final Runnable backLong = () -> { backLongFired = true; showMenu(); };
+    private final Runnable backLong = () -> { backLongFired = true; swallowBackUp = true; showMenu(); };
 
     // ------------------------------------------------------------------ setup
 
@@ -801,6 +803,8 @@ public class MainActivity extends Activity {
 
         if (menu.getVisibility() == View.VISIBLE) {
             if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU) {
+                // The release of the BACK hold that opened the menu must not close it.
+                if (code == KeyEvent.KEYCODE_BACK && swallowBackUp) { if (up) swallowBackUp = false; return true; }
                 if (up) hideMenu();
                 return true;
             }
@@ -816,6 +820,7 @@ public class MainActivity extends Activity {
         if (code == KeyEvent.KEYCODE_BACK) {
             if (down && e.getRepeatCount() == 0) {
                 backLongFired = false;
+                swallowBackUp = false;
                 h.postDelayed(backLong, 550);
             } else if (up) {
                 h.removeCallbacks(backLong);
@@ -838,10 +843,21 @@ public class MainActivity extends Activity {
 
     private void shortBack() {
         if (customView != null) { exitVideoFullscreen(); return; }
+        if (SystemClock.uptimeMillis() < homeArmedUntil) { homeArmedUntil = 0; hideHint(); showHome(-1); return; }
         if (!pointer && isYouTube(web.getUrl())) {
-            // YouTube's TV interface uses Escape as its own Back.
+            // YouTube's TV interface uses Escape as its own Back. When it has
+            // nowhere left to go, the URL stays put: then the next BACK goes home.
+            final String before = web.getUrl();
             web.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE));
             web.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE));
+            h.postDelayed(() -> {
+                if (web.getVisibility() != View.VISIBLE || menu.getVisibility() == View.VISIBLE) return;
+                String now = web.getUrl();
+                if (now != null && now.equals(before)) {
+                    homeArmedUntil = SystemClock.uptimeMillis() + 2500;
+                    toastOnPage("Press BACK again for home");
+                }
+            }, 450);
             return;
         }
         if (web.canGoBack()) web.goBack(); else showHome(-1);

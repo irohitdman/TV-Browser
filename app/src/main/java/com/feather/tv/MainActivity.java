@@ -84,6 +84,10 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private RingView ring;
     private WebView web;
+    /** While a pop-up is open, web is the pop-up and opener is the page that opened it. */
+    private WebView opener;
+    private WebViewClient webClient;
+    private WebChromeClient chromeClient;
     private CursorView cursor;
     private View progress;
     private TextView hint, peek, strip;
@@ -165,6 +169,54 @@ public class MainActivity extends Activity {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    private void openPopup(android.os.Message msg) {
+        WebView p = new WebView(this);
+        p.setBackgroundColor(0xFFFFFFFF);
+        WebSettings ps = p.getSettings(), os = web.getSettings();
+        ps.setJavaScriptEnabled(true);
+        ps.setDomStorageEnabled(true);
+        ps.setDatabaseEnabled(true);
+        ps.setUseWideViewPort(true);
+        ps.setLoadWithOverviewMode(true);
+        ps.setSupportZoom(false);
+        ps.setTextZoom(100);
+        ps.setAllowFileAccess(false);
+        ps.setSupportMultipleWindows(true);
+        ps.setJavaScriptCanOpenWindowsAutomatically(true);
+        ps.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ps.setUserAgentString(os.getUserAgentString());
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(ps, java.util.Collections.emptySet());
+        CookieManager.getInstance().setAcceptThirdPartyCookies(p, true);
+        p.setWebViewClient(webClient);
+        p.setWebChromeClient(chromeClient);
+        root.addView(p, root.indexOfChild(web) + 1, new FrameLayout.LayoutParams((FrameLayout.LayoutParams) web.getLayoutParams()));
+        opener = web;
+        opener.onPause();
+        web = p;
+        lastSiteKey = null;
+        WebView.WebViewTransport t = (WebView.WebViewTransport) msg.obj;
+        t.setWebView(p);
+        msg.sendToTarget();
+        p.requestFocus();
+    }
+
+    /** Close the pop-up and go back to the page that opened it. */
+    private void closePopup() {
+        if (opener == null) return;
+        WebView p = web;
+        web = opener;
+        opener = null;
+        root.removeView(p);
+        p.stopLoading();
+        p.destroy();
+        web.onResume();
+        lastSiteKey = null;
+        applySiteMode(web.getUrl());
+        web.requestFocus();
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     private void buildWebView() {
         web = new WebView(this);
         web.setBackgroundColor(0xFF000000);
@@ -180,8 +232,10 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
-        s.setSupportMultipleWindows(false);            // pop-ups open in place
-        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        // Real pop-up windows: sign-ins like Stremio's "Log in with Facebook" open
+        // one and wait for it, so the page behind must stay alive.
+        s.setSupportMultipleWindows(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setTextZoom(100);
         s.setAllowFileAccess(false);
@@ -210,7 +264,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        web.setWebViewClient(new WebViewClient() {
+        webClient = new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 return adBlocker.shouldBlock(r.getUrl()) ? AdBlocker.empty() : null;
@@ -250,16 +304,25 @@ public class MainActivity extends Activity {
 
             @Override
             public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { applySiteMode(url); }
-        });
+        };
+        web.setWebViewClient(webClient);
 
-        web.setWebChromeClient(new WebChromeClient() {
+        chromeClient = new WebChromeClient() {
             @Override public void onProgressChanged(WebView v, int p) { showLoad(p); }
             @Override public void onShowCustomView(View view, CustomViewCallback cb) { enterVideoFullscreen(view, cb); }
             @Override public void onHideCustomView() { exitVideoFullscreen(); }
-            @Override public void onCloseWindow(WebView w) { showHome(-1); }
+            @Override public void onCloseWindow(WebView w) {
+                if (opener != null && w == web) closePopup(); else showHome(-1);
+            }
+            @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
+                if (!gesture || opener != null) return false;   // no surprise pop-ups, one at a time
+                openPopup(msg);
+                return true;
+            }
             @Override public void onPermissionRequest(PermissionRequest r) { r.deny(); }
             @Override public Bitmap getDefaultVideoPoster() { return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); }
-        });
+        };
+        web.setWebChromeClient(chromeClient);
 
         root.addView(web, match());
         cursor = new CursorView(this);
@@ -634,6 +697,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ navigation
 
     private void showHome(int select) {
+        closePopup();
         menu.setVisibility(View.GONE);
         hideNewTab();
         hideHint();
@@ -884,7 +948,9 @@ public class MainActivity extends Activity {
             }, 450);
             return;
         }
-        if (web.canGoBack()) web.goBack(); else showHome(-1);
+        if (web.canGoBack()) web.goBack();
+        else if (opener != null) closePopup();
+        else showHome(-1);
     }
 
     /** Select mode: arrows jump between clickable things, OK clicks the selected one. */
